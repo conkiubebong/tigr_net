@@ -16,6 +16,7 @@ Paths are from the repository root. User documentation: [docs/](docs/README.md).
 | Unix domain sockets (stream, datagram, abstract) | `dial_unix`, `listen_unix`, `listen_unixgram`, `dial_unixgram`, `unix_pair`, `sa_encode_unix`, `sa_decode_unix` | `tigr_net/sock.tg` |
 | Network interfaces | `interfaces`, `interface_by_name`, `interface_by_index`, `interface_addrs`, `Iface`, `IFACE_*` | `tigr_net/sock.tg` |
 | Non-blocking connect and lookup, resolver hook | `dial_begin`, `Conn.finish_connect`, `dial_ips`, `resolve_start`, `ResolveJob`, `hosts_set`, `hosts_get` | `tigr_net/sock.tg` |
+| Cancelled lookup ownership and event-loop cleanup | `resolve_reap`, `resolve_stats` | `tigr_net/sock.tg`, `tigr_net/linux/resolve_jobs.tg` |
 | Windows system layer (Winsock 2) | `sys_*` | `tigr_net/windows/sys.tg` |
 | Linux x64 system layer (glibc) | `sys_*` | `tigr_net/linux/sys.tg` |
 | System layer selection (default: Windows) | `from tigr_net.windows.sys import *` | `tigr_net_sys.tg` |

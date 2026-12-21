@@ -1,0 +1,36 @@
+"""Real localhost lookups; only an owned raw atomic counter crosses native threads."""
+import mem
+import sys
+from tigr_net import now_ms, resolve_stats
+from tigr_thread.linux import Thread, spawn, join
+from resolver_lifetime_parts import run_round, drain
+
+
+@callback("C")
+def worker(shared: int) -> int:
+    for index in range(100):
+        run_round(index)
+    mem.atomic_add(shared, 1)
+    return 0
+
+
+def main() -> None:
+    count: int = int(sys.argv[len(sys.argv) - 1])
+    assert count > 0 and count <= 72
+    now_ms()  # Initialise the existing system-layer TLS key before spawning.
+    shared: int = mem.alloc(8)
+    mem.atomic_store(shared, 0)
+    handles: list[Thread] = []
+    for index in range(count):
+        handles.append(spawn(callback_address(worker), shared))
+    for handle in handles:
+        assert join(handle)
+    assert mem.atomic_load(shared) == count
+    mem.free(shared)
+    drain()
+    final: list[int] = resolve_stats()
+    assert final[1] == 0
+    print("resolver threads PASS threads=" + str(count) + " rounds=100 outstanding=0 deferred=0")
+
+
+main()

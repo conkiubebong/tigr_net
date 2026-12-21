@@ -1,0 +1,32 @@
+"""Real libc request lifecycle without the public managed ResolveJob adapter."""
+from tigr_net.linux.sys import sys_resolve_begin, sys_resolve_poll, sys_resolve_end, sys_resolve_reap, sys_resolve_stats, sys_sleep
+from tigr_net.errors import NET_E_WOULDBLOCK
+
+
+def main() -> None:
+    for index in range(3):
+        job: int = sys_resolve_begin("localhost", 0)
+        assert job > 0
+        state: int = -NET_E_WOULDBLOCK
+        for tick in range(2500):
+            result: list[int] = sys_resolve_poll(job)
+            state = result[0]
+            if state != -NET_E_WOULDBLOCK:
+                break
+            sys_sleep(2)
+        print("resolver system state=" + str(state))
+        assert state > 0
+        sys_resolve_end(job)
+    for tick in range(5000):
+        sys_resolve_reap(256)
+        current: list[int] = sys_resolve_stats()
+        if current[1] == 0:
+            break
+        sys_sleep(2)
+    final: list[int] = sys_resolve_stats()
+    print("resolver system outstanding=" + str(final[1]) + " deferred=" + str(final[2]))
+    assert final[1] == 0
+    print("resolver system PASS")
+
+
+main()

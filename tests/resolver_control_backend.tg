@@ -1,0 +1,28 @@
+"""Deterministic resolver statuses on explicitly owned test request records.
+
+No DNS requests are submitted here. Records use the production job allocation
+size and allocator, and production end/reap consume them exactly once.
+"""
+import mem
+
+
+@extern("C", dll="libc.so.6", name="calloc")
+def _calloc(count: int, size: int) -> int:
+    pass
+
+
+def new_request(status: int) -> int:
+    job: int = _calloc(1, 408)
+    assert job != 0
+    mem.write_i64(job + 384, status)
+    return job
+
+
+def complete(job: int, status: int) -> None:
+    mem.write_i64(job + 384, status)
+
+
+def error(job: int) -> i32:
+    return i32(mem.read_i64(job + 384))
+
+

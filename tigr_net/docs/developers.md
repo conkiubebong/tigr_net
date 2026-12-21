@@ -33,6 +33,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\run_tests.ps1 -Daomai 
 | `tests/test_golden.tg` | address parsing, text, classification, prefixes and host:port against `tests/vectors/golden.tsv`, produced by Go (`tests/golden/gen.go`) |
 | `tests/test_sockets.tg` | real loopback sockets on Windows and Linux |
 | `tests/test_features.tg` | options, Unix sockets, interfaces, a 600 socket `Poller`, non-blocking connect and lookup; no lookup leaves the machine |
+| `tests/run_resolver.ps1` | bounded cancellation ownership, failure controls and real 1/4/8/72-thread lifecycle; see [gate details](../../tests/RESOLVER-OWNERSHIP.md) |
 | `tests/run_privileged.ps1` | as root in WSL network namespaces: raw ICMP, ICMP sockets, bind to device, mark, multicast, and the interface listing against Go |
 
 `tests/golden/rust_check.rs` is a second oracle. When it was run (rustc 1.100.1), Rust `std::net` agreed with Go on the non-zone address rows of the corpus; Rust's standard library does not accept IPv6 zones.

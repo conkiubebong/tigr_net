@@ -1,0 +1,77 @@
+"""Production queue ownership with deterministic syscall outcomes, Linux native."""
+from tigr_net.linux.resolve_jobs import reserve, unreserve, end, reap, stats, JOB_LIMIT
+from resolver_control_backend import new_request, complete
+
+
+def check_counts(total: int, deferred: int) -> None:
+    snapshot: list[int] = stats()
+    assert snapshot[0] == JOB_LIMIT
+    assert snapshot[1] == total
+    assert snapshot[2] == deferred
+
+
+def request(status: int) -> int:
+    assert reserve()
+    return new_request(status)
+
+
+def main() -> None:
+    check_counts(0, 0)
+    assert reap(0) == 0
+    assert reap(-1) == 0
+    assert reserve()
+    unreserve()  # Allocation/submission failure returns its reservation.
+    check_counts(0, 0)
+    end(request(0))
+    end(request(-2))
+    end(request(-101))
+    check_counts(0, 0)
+
+    pending: int = request(-100)
+    end(pending)
+    check_counts(1, 1)
+    assert reap(64) == 0  # In-progress request must remain owned.
+    check_counts(1, 1)
+    complete(pending, -2)
+    assert reap(1) == 1
+    check_counts(0, 0)
+
+    first: int = request(-100)
+    second: int = request(-100)
+    third: int = request(-100)
+    end(first)
+    end(second)
+    end(third)
+    complete(second, 0)
+    assert reap(1) == 0  # First remains active and moves to the tail.
+    assert reap(1) == 1  # Completed second is not starved by first.
+    complete(first, -2)
+    complete(third, -101)
+    assert reap(256) == 2
+    check_counts(0, 0)
+
+    jobs: list[int] = []
+    for index in range(JOB_LIMIT):
+        jobs.append(request(-100))
+    assert not reserve()
+    for job in jobs:
+        end(job)
+    check_counts(JOB_LIMIT, JOB_LIMIT)
+    assert not reserve()  # Cancelled-but-running jobs still consume capacity.
+    assert reap(4096) == 0
+    for job in jobs:
+        complete(job, -2)
+    assert reap(4096) == 256  # Per-call work has a hard bound.
+    check_counts(JOB_LIMIT - 256, JOB_LIMIT - 256)
+    while True:
+        snapshot: list[int] = stats()
+        if snapshot[1] == 0:
+            break
+        assert reap(256) > 0
+    check_counts(0, 0)
+    final: list[int] = stats()
+    assert final[3] == JOB_LIMIT + 4
+    print("resolver controls PASS capacity=" + str(JOB_LIMIT) + " outstanding=0 deferred=0")
+
+
+main()

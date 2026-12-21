@@ -1,0 +1,22 @@
+"""Injected request allocation/submission failures must return every reservation."""
+import sys
+from tigr_net import ResolveJob, Resolved, resolve_start, resolve_stats, NET_E_NOBUFS, NET_E_AGAIN
+
+
+def main() -> None:
+    arguments: list[str] = sys.argv
+    mode: str = arguments[len(arguments) - 2]
+    rounds: int = int(arguments[len(arguments) - 1])
+    expected: int = -NET_E_NOBUFS if mode == "alloc" else -NET_E_AGAIN
+    for index in range(rounds):
+        job: ResolveJob = resolve_start("resolver-control.invalid")
+        assert job.poll() == 1
+        result: Resolved = job.result()
+        assert result.err == expected
+        job.cancel()
+        snapshot: list[int] = resolve_stats()
+        assert snapshot[1] == 0 and snapshot[2] == 0
+    print("resolver errors PASS mode=" + mode + " rounds=" + str(rounds) + " outstanding=0 deferred=0")
+
+
+main()

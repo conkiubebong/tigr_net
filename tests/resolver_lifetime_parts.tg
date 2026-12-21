@@ -1,0 +1,38 @@
+from tigr_net import ResolveJob, Resolved, resolve_start, resolve_reap, resolve_stats, now_ms, sleep_ms, NET_E_ABORTED
+
+
+def cancel_lookup() -> None:
+    job: ResolveJob = resolve_start("localhost")
+    job.cancel()
+
+
+def run_round(index: int) -> None:
+    job: ResolveJob = resolve_start("localhost")
+    if index % 3 == 0:
+        job.cancel()
+        job.cancel()
+        assert job.poll() == 1
+        cancelled: Resolved = job.result()
+        assert cancelled.err == -NET_E_ABORTED
+    else:
+        assert job.wait(5000) == 1
+        completed: Resolved = job.result()
+        assert completed.err == 0
+        assert len(completed.ips) > 0
+    cancel_lookup()
+    resolve_reap(8)
+
+
+def drain() -> None:
+    deadline: int = now_ms() + 10000
+    while True:
+        current: list[int] = resolve_stats()
+        if current[1] == 0 or now_ms() >= deadline:
+            break
+        resolve_reap(256)
+        sleep_ms(2)
+    snapshot: list[int] = resolve_stats()
+    if snapshot[1] != 0 or snapshot[2] != 0:
+        print("resolver drain incomplete limit=" + str(snapshot[0]) + " outstanding=" + str(snapshot[1]) + " deferred=" + str(snapshot[2]) + " reaped=" + str(snapshot[3]))
+    assert snapshot[1] == 0
+    assert snapshot[2] == 0

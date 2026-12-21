@@ -1,0 +1,183 @@
+"""Bounded ownership of Linux getaddrinfo_a requests after caller cancellation.
+
+Only native records cross pthreads. A fixed, never resized int buffer publishes
+one native registry by CAS; its mutex protects counts and the deferred queue.
+Jobs remain caller-confined until end() transfers them to that queue. No request
+is freed while gai_error reports EAI_INPROGRESS.
+"""
+
+import mem
+
+JOB_NEXT: int = 400
+JOB_BYTES: int = 408
+JOB_LIMIT: int = 4096
+_REG: list[int] = [0]
+_REG_BYTES: int = 112
+_TOTAL: int = 64
+_DEFERRED: int = 72
+_HEAD: int = 80
+_TAIL: int = 88
+_REAPED: int = 96
+
+
+@extern("C", dll="libc.so.6", name="calloc")
+def _calloc(count: int, size: int) -> int:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="free")
+def _free(pointer: int) -> None:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="pthread_mutex_init")
+def _mutex_init(mutex: int, attr: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="pthread_mutex_destroy")
+def _mutex_destroy(mutex: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="pthread_mutex_lock")
+def _mutex_lock(mutex: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="pthread_mutex_unlock")
+def _mutex_unlock(mutex: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="gai_error")
+def _error(job: int) -> i32:
+    pass
+
+
+@extern("C", dll="libc.so.6", name="freeaddrinfo")
+def _free_result(result: int) -> None:
+    pass
+
+
+def _registry() -> int:
+    slot: int = mem.address_of(_REG)
+    registry: int = mem.atomic_load(slot)
+    if registry != 0:
+        return registry
+    candidate: int = _calloc(1, _REG_BYTES)
+    if candidate == 0:
+        return 0
+    # glibc Linux x86-64 pthread_mutex_t is 40 bytes; reserve 64 aligned bytes.
+    if int(_mutex_init(candidate, 0)) != 0:
+        _free(candidate)
+        return 0
+    previous: int = mem.atomic_cas(slot, 0, candidate)
+    if previous == 0:
+        return candidate
+    _mutex_destroy(candidate)
+    _free(candidate)
+    return previous
+
+
+def _finish_locked(registry: int, job: int, status: int) -> None:
+    # The result belongs to glibc until completion. Error results have no list.
+    if status == 0:
+        result: int = mem.read_i64(job + 24)
+        if result != 0:
+            _free_result(result)
+    _free(job)
+    mem.write_i64(registry + _TOTAL, mem.read_i64(registry + _TOTAL) - 1)
+
+
+def reap(max_jobs: int) -> int:
+    """Inspect at most max_jobs deferred requests, capped at 256 per call."""
+    registry: int = mem.atomic_load(mem.address_of(_REG))
+    if registry == 0 or max_jobs <= 0:
+        return 0
+    budget: int = min(max_jobs, 256)
+    _mutex_lock(registry)
+    # Do not repeatedly revisit a still-running request within the same call.
+    budget = min(budget, mem.read_i64(registry + _DEFERRED))
+    freed: int = 0
+    for index in range(budget):
+        job: int = mem.read_i64(registry + _HEAD)
+        following: int = mem.read_i64(job + JOB_NEXT)
+        mem.write_i64(registry + _HEAD, following)
+        if following == 0:
+            mem.write_i64(registry + _TAIL, 0)
+        mem.write_i64(job + JOB_NEXT, 0)
+        status: int = int(_error(job))
+        if status == -100:  # EAI_INPROGRESS: rotate to the tail for fairness.
+            tail: int = mem.read_i64(registry + _TAIL)
+            if tail == 0:
+                mem.write_i64(registry + _HEAD, job)
+            else:
+                mem.write_i64(tail + JOB_NEXT, job)
+            mem.write_i64(registry + _TAIL, job)
+        else:
+            _finish_locked(registry, job, status)
+            mem.write_i64(registry + _DEFERRED, mem.read_i64(registry + _DEFERRED) - 1)
+            freed += 1
+    mem.write_i64(registry + _REAPED, mem.read_i64(registry + _REAPED) + freed)
+    _mutex_unlock(registry)
+    return freed
+
+
+def reserve() -> bool:
+    """Reserve capacity before allocating/submitting a request, including cancellations."""
+    reap(64)
+    registry: int = _registry()
+    if registry == 0:
+        return False
+    _mutex_lock(registry)
+    total: int = mem.read_i64(registry + _TOTAL)
+    admitted: bool = total < JOB_LIMIT
+    if admitted:
+        mem.write_i64(registry + _TOTAL, total + 1)
+    _mutex_unlock(registry)
+    return admitted
+
+
+def unreserve() -> None:
+    """Return capacity after allocation or getaddrinfo_a submission fails."""
+    registry: int = mem.atomic_load(mem.address_of(_REG))
+    _mutex_lock(registry)
+    mem.write_i64(registry + _TOTAL, mem.read_i64(registry + _TOTAL) - 1)
+    _mutex_unlock(registry)
+
+
+def end(job: int) -> None:
+    """Consume a live caller handle exactly once; completed jobs free immediately."""
+    registry: int = mem.atomic_load(mem.address_of(_REG))
+    _mutex_lock(registry)
+    status: int = int(_error(job))
+    if status == -100:
+        # Logical cancellation stops the caller, not the NSS operation. In
+        # particular, do not call gai_cancel: a queued request can be removed
+        # without publishing a terminal gai_error status on glibc 2.41.
+        # Capacity was reserved at begin(), so transfer cannot fail or allocate.
+        mem.write_i64(job + JOB_NEXT, 0)
+        tail: int = mem.read_i64(registry + _TAIL)
+        if tail == 0:
+            mem.write_i64(registry + _HEAD, job)
+        else:
+            mem.write_i64(tail + JOB_NEXT, job)
+        mem.write_i64(registry + _TAIL, job)
+        mem.write_i64(registry + _DEFERRED, mem.read_i64(registry + _DEFERRED) + 1)
+    else:
+        _finish_locked(registry, job, status)
+    _mutex_unlock(registry)
+
+
+def stats() -> list[int]:
+    """[limit, outstanding (caller + deferred), deferred, deferred completions reaped]."""
+    registry: int = mem.atomic_load(mem.address_of(_REG))
+    if registry == 0:
+        return [JOB_LIMIT, 0, 0, 0]
+    _mutex_lock(registry)
+    total: int = mem.read_i64(registry + _TOTAL)
+    deferred: int = mem.read_i64(registry + _DEFERRED)
+    reaped: int = mem.read_i64(registry + _REAPED)
+    _mutex_unlock(registry)
+    return [JOB_LIMIT, total, deferred, reaped]

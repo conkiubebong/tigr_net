@@ -842,6 +842,14 @@ def sys_resolve_poll(job: int) -> list[int]:
 def sys_resolve_end(job: int) -> None:
     pass
 
+
+def sys_resolve_reap(max_jobs: int) -> int:
+    return 0
+
+
+def sys_resolve_stats() -> list[int]:
+    return [0, 0, 0, 0]
+
 # -------------------------------------------------------------- interfaces ---
 
 def _wstr_bytes(p: int, out: list[int]) -> None:

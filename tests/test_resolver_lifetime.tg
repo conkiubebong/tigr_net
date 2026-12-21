@@ -1,0 +1,21 @@
+import sys
+from tigr_net import ResolveJob, Resolved, resolve_start, resolve_reap, resolve_stats, platform
+from resolver_lifetime_parts import run_round, drain
+
+
+def main() -> None:
+    rounds: int = int(sys.argv[len(sys.argv) - 1])
+    literal: ResolveJob = resolve_start("127.0.0.1")
+    assert literal.poll() == 1
+    numeric: Resolved = literal.result()
+    assert numeric.err == 0
+    initial: list[int] = resolve_stats()
+    assert initial[1] == 0
+    for index in range(rounds):
+        run_round(index)
+    drain()
+    assert resolve_reap(0) == 0
+    print("resolver lifetime PASS platform=" + platform() + " rounds=" + str(rounds) + " outstanding=0 deferred=0")
+
+
+main()
