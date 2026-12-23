@@ -30,6 +30,17 @@ if (-not $NoLinux -and (Get-Command wsl -ErrorAction SilentlyContinue)) {
         wsl -- bash -c "timeout 120 /mnt/$drive$rest/ts_linux"; if ($LASTEXITCODE -ne 0) { $fail++ }
     }
 }
+Write-Host '== test_copy_epoll (windows-x64)'
+& $Daomai build tests/test_copy_epoll.tg --path $root -o "$tmp\tc.exe"
+if ($LASTEXITCODE -ne 0) { $fail++ } else { & "$tmp\tc.exe"; if ($LASTEXITCODE -ne 0) { $fail++ } }
+if (-not $NoLinux -and (Get-Command wsl -ErrorAction SilentlyContinue)) {
+    Write-Host '== test_copy_epoll (linux-x64 in WSL)'
+    & $Daomai build tests/test_copy_epoll.tg --target=linux --path "$root\tests\select_linux" --path $root -o "$tmp\tc_linux"
+    if ($LASTEXITCODE -ne 0) { $fail++ } else {
+        $drive = $tmp.Substring(0, 1).ToLower(); $rest = $tmp.Substring(2).Replace('\', '/')
+        wsl -- bash -c "timeout 120 /mnt/$drive$rest/tc_linux"; if ($LASTEXITCODE -ne 0) { $fail++ }
+    }
+}
 Write-Host '== test_features (windows-x64)'
 Push-Location $tmp
 & $Daomai build "$root\tests\test_features.tg" --path $root -o "$tmp\tf.exe"

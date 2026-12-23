@@ -1527,16 +1527,20 @@ class Epoller:
     def add(self, fd: int, token: int, interest: int) -> int:
         if self.epfd < 0:
             return self.fallback.add(fd, token, interest)
-        if self.err < 0 or fd < 0 or fd in self.index:
+        if self.err < 0 or fd < 0:
             return -NET_E_INVAL if self.err == 0 else self.err
         events: int = 0
         if (interest & READABLE) != 0:
             events = events | 1
         if (interest & WRITABLE) != 0:
             events = events | 4
+        # The kernel decides whether fd is registered. An fd that was closed while
+        # registered has left the kernel set, so its reused number can be added.
         result: int = sys_epoll_ctl(self.epfd, 1, fd, events, token)
         if result == 0:
             self.index[fd] = token
+        elif fd in self.index:
+            return -NET_E_INVAL
         return result
 
     def modify(self, fd: int, interest: int) -> int:
@@ -1556,10 +1560,11 @@ class Epoller:
             return self.fallback.remove(fd)
         if fd not in self.index:
             return -NET_E_INVAL
-        result: int = sys_epoll_ctl(self.epfd, 2, fd, 0, self.index[fd])
-        if result == 0:
-            del self.index[fd]
-        return result
+        # This fails only when the kernel no longer holds fd (closed before the
+        # call), so the entry is dropped either way.
+        sys_epoll_ctl(self.epfd, 2, fd, 0, self.index[fd])
+        del self.index[fd]
+        return 0
 
     def wait(self, timeout_ms: int) -> int:
         if self.epfd < 0:

@@ -1,0 +1,71 @@
+"""Received bytes stay intact at every length and offset, and Epoller keeps
+working when a socket is closed while it is registered."""
+
+import sys
+from tigr_net import Conn, Epoller, Listener, READABLE, dial, listen
+
+
+def check(ok: bool, what: str) -> None:
+    if not ok:
+        print("COPY-EPOLL-FAIL " + what)
+        raise Exception(what)
+
+
+def zeros(n: int) -> list[u8]:
+    out: list[u8] = []
+    for _ in range(n):
+        out.append(u8(0))
+    return out
+
+
+def transfer(a: Conn, b: Conn, size: int, off: int) -> None:
+    out: list[u8] = zeros(size + off)
+    for i in range(size + off):
+        out[i] = u8((i * 7 + size) % 256)
+    back: list[u8] = zeros(size + off + 9)
+    check(a.write(out, off, size) == size, "write " + str(size))
+    check(b.read_full(back, off, size) == size, "read " + str(size))
+    for i in range(size):
+        check(back[off + i] == out[off + i], "byte " + str(i) + " of " + str(size))
+    check(off == 0 or back[off - 1] == u8(0), "wrote before the range " + str(size))
+    check(back[off + size] == u8(0), "wrote past the range " + str(size))
+
+
+server: Listener = listen("127.0.0.1:0", 8)
+check(server.err == 0, "listen")
+address: str = "127.0.0.1:" + str(server.addr().port)
+client: Conn = dial(address, 3000)
+peer: Conn = server.accept()
+check(client.err == 0 and peer.err == 0, "connect")
+client.set_deadline(5000)
+peer.set_deadline(5000)
+for size in [1, 7, 8, 9, 15, 16, 17, 255, 4096, 4099]:
+    transfer(client, peer, size, 0)
+    transfer(peer, client, size, 3)
+
+poll: Epoller = Epoller(16)
+if poll.epfd >= 0:
+    # remove() after close() forgets the fd.
+    first: Conn = dial(address, 3000)
+    fd: int = first.fd
+    check(poll.add(fd, 1, READABLE) == 0, "add")
+    check(poll.add(fd, 1, READABLE) != 0, "a live fd cannot be added twice")
+    first.close()
+    check(poll.remove(fd) == 0, "remove after close")
+    check(poll.count() == 0, "count after remove")
+    second: Conn = dial(address, 3000)
+    check(second.fd == fd, "the fd number was not reused")
+    check(poll.add(second.fd, 2, READABLE) == 0, "add the reused fd")
+    # close() without remove() does not block the next socket either.
+    second.close()
+    third: Conn = dial(address, 3000)
+    check(third.fd == fd, "the fd number was not reused again")
+    check(poll.add(third.fd, 3, READABLE) == 0, "add over a stale entry")
+    check(poll.remove(third.fd) == 0 and poll.count() == 0, "final remove")
+    third.close()
+poll.close()
+client.close()
+peer.close()
+server.close()
+print("COPY-EPOLL-OK")
+sys.exit(0)
