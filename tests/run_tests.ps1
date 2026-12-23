@@ -7,6 +7,11 @@
 # 5. tests/run_privileged.ps1: raw sockets, bind to device, multicast, ICMP sockets, interface golden in network namespaces (WSL, root; skipped with -NoLinux)
 param([string]$Daomai = $(if ($env:DAOMAI) { $env:DAOMAI } else { 'daomai' }), [switch]$NoLinux)
 $ErrorActionPreference = 'Continue'
+if (-not $NoLinux) {
+    $wslReady = $false
+    try { & wsl.exe -e true *> $null; $wslReady = ($LASTEXITCODE -eq 0) } catch { }
+    if (-not $wslReady) { $NoLinux = $true; Write-Host 'WSL distribution not available: Linux steps skipped' }
+}
 $root = Split-Path -Parent $PSScriptRoot
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('tigr_net-tests-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $tmp | Out-Null
