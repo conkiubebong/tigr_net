@@ -1,0 +1,59 @@
+# A single-threaded relay on loopback: source -> relay -> sink. The source and the
+# sink use the raw calls; only the relay differs between the two runs.
+#   daomai build tests/bench_relay.tg -o bench_relay.exe
+import mem
+from tigr_net import Conn, Listener, listen, dial, now_ms
+from tigr_net._buf import zeros
+
+TOTAL: int = 134217728
+CHUNK: int = 65536
+
+ln: Listener = listen("127.0.0.1:0", 4)
+address: str = "127.0.0.1:" + str(ln.addr().port)
+source: Conn = dial(address, 3000)
+relay_in: Conn = ln.accept()
+relay_out: Conn = dial(address, 3000)
+sink: Conn = ln.accept()
+src: int = mem.alloc(CHUNK)
+dst: int = mem.alloc(CHUNK)
+mid: int = mem.alloc(CHUNK)
+held: list[u8] = zeros(CHUNK)
+
+def run(raw: bool) -> None:
+    sent: int = 0
+    got: int = 0
+    start: int = 0
+    end: int = 0
+    t0: int = now_ms()
+    while got < TOTAL:
+        if sent < TOTAL:
+            w: int = source.try_write_raw(src, min(CHUNK, TOTAL - sent))
+            if w > 0:
+                sent += w
+        if start == end:
+            r: int = 0
+            if raw:
+                r = relay_in.try_read_raw(mid, CHUNK)
+            else:
+                r = relay_in.try_read(held, 0, CHUNK)
+            if r > 0:
+                start = 0
+                end = r
+        if start < end:
+            w2: int = 0
+            if raw:
+                w2 = relay_out.try_write_raw(mid + start, end - start)
+            else:
+                w2 = relay_out.try_write(held, start, end - start)
+            if w2 > 0:
+                start += w2
+        n: int = sink.try_read_raw(dst, CHUNK)
+        if n > 0:
+            got += n
+    ms: int = now_ms() - t0
+    name: str = "raw " if raw else "list"
+    print("relay " + name + " " + str(TOTAL // 1048576) + " MiB in " + str(ms) + " ms = " + str(TOTAL // 1000 // (ms + 1)) + " MB/s")
+
+for round in range(3):
+    run(False)
+    run(True)

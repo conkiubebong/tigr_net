@@ -491,6 +491,24 @@ def sys_recv(fd: int, buf: list[u8], off: int, n: int) -> int:
     _out_copy(buf, off, r)
     return r
 
+def sys_send_raw(fd: int, addr: int, n: int) -> int:
+    """sys_send from the caller's own memory: no byte is copied in Tigr."""
+    if n > SYS_CHUNK:
+        n = SYS_CHUNK
+    r: int = int(_w_send(fd, addr, i32(n), i32(0)))
+    if r < 0:
+        return _fail()
+    return r
+
+def sys_recv_raw(fd: int, addr: int, n: int) -> int:
+    """sys_recv into the caller's own memory: no byte is copied in Tigr."""
+    if n > SYS_CHUNK:
+        n = SYS_CHUNK
+    r: int = int(_w_recv(fd, addr, i32(n), i32(0)))
+    if r < 0:
+        return _fail()
+    return r
+
 def sys_sendto(fd: int, buf: list[u8], off: int, n: int, sa: list[u8]) -> int:
     if n > SYS_CHUNK:
         return -NET_E_MSGSIZE

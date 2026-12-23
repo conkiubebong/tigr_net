@@ -66,3 +66,9 @@ main()
 ## Wrappers
 
 `read`, `write`, `close`, the deadline methods, `local_addr` and `remote_addr` are the interface that layers such as TLS, proxies or WebSocket should mirror. It is a documented contract, not a base class, because the Linux back end of DaoMai 0.2.4 rejected virtual method calls.
+
+## Forwarding without copies
+
+`Conn.try_read_raw(addr, n)` and `Conn.try_write_raw(addr, n)` read into and write from a block
+the caller owns (`mem.alloc`). The bytes never pass through a `list[u8]`, which makes a relay
+several times faster (`tests/bench_relay.tg`). The block must hold at least `n` bytes.

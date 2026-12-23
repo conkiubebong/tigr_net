@@ -9,7 +9,7 @@
 
 import mem
 from tigr_net_sys import SYS_AF_INET, SYS_AF_INET6, SYS_AF_UNIX, SYS_SA_V4, SYS_SA_V6, SYS_SA_UN, SYS_SA_MAX, SYS_STREAM, SYS_DGRAM, SYS_RAW, SYS_EV_READ, SYS_EV_WRITE, SYS_EV_ERROR, SYS_EV_HUP, SYS_OPT_NODELAY, SYS_OPT_REUSEADDR, SYS_OPT_KEEPALIVE, SYS_OPT_BROADCAST, SYS_OPT_V6ONLY, SYS_OPT_RCVBUF, SYS_OPT_SNDBUF, SYS_OPT_TTL, SYS_OPT_HOPS6, SYS_OPT_MCAST_TTL, SYS_OPT_MCAST_LOOP, SYS_OPT_MARK, SYS_OPT_TOS, SYS_OPT_REUSEPORT, SYS_OPT_MCAST_HOPS6, SYS_OPT_MCAST_LOOP6, SYS_OPT_KEEPIDLE, SYS_OPT_KEEPINTVL, SYS_OPT_KEEPCNT, SYS_OPT_HDRINCL, SYS_OPT_TCLASS6, SYS_OPT_RECVERR, SYS_SHUT_WR, SYS_NAME, SYS_IF_UP, SYS_IF_BROADCAST, SYS_IF_LOOPBACK, SYS_IF_POINTTOPOINT, SYS_IF_MULTICAST, SYS_IF_RUNNING
-from tigr_net_sys import sys_init, sys_now_ms, sys_now_us, sys_socket, sys_close, sys_connect, sys_connect_wait, sys_bind, sys_listen, sys_accept, sys_send, sys_recv, sys_sendto, sys_recvfrom, sys_local, sys_peer, sys_set_opt, sys_get_opt, sys_shutdown, sys_poll, sys_wait, sys_epoll_create, sys_epoll_ctl, sys_epoll_wait, sys_epoll_token, sys_epoll_events, sys_resolve, sys_os_error, sys_socket_proto, sys_socketpair, sys_unlink, sys_last_salen, sys_bind_device, sys_set_mcast_if, sys_mcast, sys_ifaces, sys_resolve_begin, sys_resolve_poll, sys_resolve_end, sys_resolve_reap, sys_resolve_stats, sys_sleep
+from tigr_net_sys import sys_init, sys_now_ms, sys_now_us, sys_socket, sys_close, sys_connect, sys_connect_wait, sys_bind, sys_listen, sys_accept, sys_send, sys_recv, sys_send_raw, sys_recv_raw, sys_sendto, sys_recvfrom, sys_local, sys_peer, sys_set_opt, sys_get_opt, sys_shutdown, sys_poll, sys_wait, sys_epoll_create, sys_epoll_ctl, sys_epoll_wait, sys_epoll_token, sys_epoll_events, sys_resolve, sys_os_error, sys_socket_proto, sys_socketpair, sys_unlink, sys_last_salen, sys_bind_device, sys_set_mcast_if, sys_mcast, sys_ifaces, sys_resolve_begin, sys_resolve_poll, sys_resolve_end, sys_resolve_reap, sys_resolve_stats, sys_sleep
 from tigr_net.errors import NET_E_WOULDBLOCK, NET_E_TIMEOUT, NET_E_EOF, NET_E_CLOSED, NET_E_INVAL, NET_E_BADADDR, NET_E_NOHOST, NET_E_INTR, NET_E_UNSUPPORTED, NET_E_ADDRNOTAVAIL, NET_E_NODEV, NET_E_NOENT, NET_E_ABORTED
 from tigr_net._buf import zeros, put_u16_be, put_u16_le, put_u32_le, get_u16_be, get_u16_le, get_u32_le
 from tigr_net.addr import IpAddr, Prefix, SockAddr, HostPort, prefix_from, ip_invalid, ip_from_octets, ip_unspecified_v4, ip_unspecified_v6, parse_ip, parse_port, split_host_port, sockaddr_invalid
@@ -443,6 +443,28 @@ class Conn:
         if n == 0:
             return 0
         return sys_recv(self.fd, buf, off, n)
+
+    def try_read_raw(self, addr: int, n: int) -> int:
+        """try_read() into a block of at least n bytes that the caller owns (mem.alloc).
+        The bytes never pass through a list, so forwarding them costs no copy in Tigr."""
+        if self.closed:
+            return -NET_E_CLOSED
+        if addr == 0 or n < 0:
+            return -NET_E_INVAL
+        if n == 0:
+            return 0
+        return sys_recv_raw(self.fd, addr, n)
+
+    def try_write_raw(self, addr: int, n: int) -> int:
+        """try_write() from a block the caller owns: bytes taken (may be fewer than n),
+        -NET_E_WOULDBLOCK, or -code."""
+        if self.closed:
+            return -NET_E_CLOSED
+        if addr == 0 or n < 0:
+            return -NET_E_INVAL
+        if n == 0:
+            return 0
+        return sys_send_raw(self.fd, addr, n)
 
     def read_full(self, buf: list[u8], off: int, n: int) -> int:
         """Read exactly n bytes: n, -NET_E_EOF if the peer closed first, or -code. `count`

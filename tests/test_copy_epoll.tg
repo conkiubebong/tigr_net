@@ -1,8 +1,10 @@
 """Received bytes stay intact at every length and offset, and Epoller keeps
 working when a socket is closed while it is registered."""
 
+import mem
 import sys
 from tigr_net import Conn, Epoller, Listener, READABLE, dial, listen
+from tigr_net.errors import NET_E_INVAL, NET_E_WOULDBLOCK
 
 
 def check(ok: bool, what: str) -> None:
@@ -43,6 +45,25 @@ for size in [1, 7, 8, 9, 15, 16, 17, 255, 4096, 4099]:
     transfer(client, peer, size, 0)
     transfer(peer, client, size, 3)
 
+# The raw calls move the same bytes through a block the caller owns.
+block: int = mem.alloc(4096)
+for i in range(4096):
+    mem.write_u8(block + i, (i * 11 + 3) % 256)
+check(client.try_write_raw(block, 4096) == 4096, "raw write")
+into: int = mem.alloc(4096)
+have: int = 0
+while have < 4096:
+    check(peer.wait_readable(3000) >= 0, "raw wait")
+    r: int = peer.try_read_raw(into + have, 4096 - have)
+    check(r > 0, "raw read")
+    have += r
+for i in range(4096):
+    check(mem.read_u8(into + i) == (i * 11 + 3) % 256, "raw byte " + str(i))
+check(peer.try_read_raw(into, 4096) == -NET_E_WOULDBLOCK, "raw read of an empty socket")
+check(peer.try_read_raw(0, 16) == -NET_E_INVAL, "raw null address")
+check(peer.try_read_raw(into, 0) == 0, "raw zero length")
+mem.free(block)
+mem.free(into)
 poll: Epoller = Epoller(16)
 if poll.epfd >= 0:
     # remove() after close() forgets the fd.
